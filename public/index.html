@@ -1025,7 +1025,26 @@ main{
 .achievement-toast strong{font:700 16px Arial;letter-spacing:.02em}
 #turnInfo{font-variant-numeric:tabular-nums}
 
-</style></head>
+</style>
+<style>
+#onlineGate{position:fixed;inset:0;z-index:30000;background:#07130ff2;display:flex;align-items:center;justify-content:center;padding:18px;font-family:Arial,sans-serif}
+#onlineGate .gatebox{width:min(560px,100%);background:#14241e;border:1px solid #b99b5b;border-radius:16px;padding:22px;box-shadow:0 20px 70px #000b;color:#f5edda}
+#onlineGate h2{font:normal 25px Georgia,serif;letter-spacing:3px;text-align:center;margin:0 0 8px}
+#onlineGate p{font-size:13px;color:#c7ba9b;text-align:center}
+#onlineGate input{width:100%;padding:12px;border:1px solid #9a8050;border-radius:7px;background:#0b1914;color:#fff;font-size:15px;margin:6px 0}
+#onlineGate .gate-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+#onlineGate button{flex:1;min-width:145px}
+#onlineGate .seats{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin:14px 0}
+#onlineGate .seatpick{background:#0d211a;border:1px solid #9a805077;border-radius:8px;padding:12px;text-align:center;color:#f5edda}
+#onlineGate .seatpick small{display:block;color:#c7ba9b;margin-top:5px}
+#onlineGate .seatpick.free{border-style:dashed;cursor:pointer}
+#onlineGate .seatpick.mine{border:2px solid #e8ca7c}
+#onlineGate .gate-status{font-size:12px;text-align:center;color:#d8bd7d;min-height:18px;margin-top:10px}
+#onlineGate .gate-note{font-size:11px;line-height:1.5;color:#a9b5ad;margin-top:12px}
+#onlineGate .hidden{display:none!important}
+</style>
+
+</head>
 <body>
 
 <div class="start-screen" id="startScreen">
@@ -2215,4 +2234,73 @@ $('loserNicknameInput').addEventListener('keydown',e=>{
 $('loserNicknameInput').focus();
 
 </script>
+
+<div id="onlineGate">
+ <div class="gatebox">
+  <h2>ШУХ ONLINE</h2>
+  <p>Оригинальный игровой стол v11 · сетевые места</p>
+  <div id="gateEntry">
+   <input id="onlineNick" maxlength="24" placeholder="Твоё игровое имя">
+   <div class="gate-actions">
+    <button id="onlineCreate">СОЗДАТЬ КОМНАТУ</button>
+    <button id="onlineJoin">ВОЙТИ ПО КОДУ</button>
+   </div>
+   <input id="onlineCode" maxlength="5" placeholder="КОД КОМНАТЫ" style="text-transform:uppercase">
+  </div>
+  <div id="gateRoom" class="hidden">
+   <p>КОД КОМНАТЫ: <strong id="gateCode"></strong></p>
+   <div class="seats" id="gateSeats"></div>
+   <div class="gate-actions">
+    <button id="gateCopy" class="ghost">КОПИРОВАТЬ КОД</button>
+    <button id="gateStart">ЗАПОЛНИТЬ БОТАМИ</button>
+   </div>
+   <div class="gate-actions"><button id="gateLeave" class="danger">ВЫЙТИ ИЗ КОМНАТЫ</button></div>
+  </div>
+  <div class="gate-status" id="gateStatus"></div>
+  <div class="gate-note">Этап подключения мест: сейчас проверяем вход людей и заполнение свободных мест ботами. Следующим этапом подключим к этим местам все действия оригинальной игры.</div>
+ </div>
+</div>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+(()=>{
+ const $=id=>document.getElementById(id);
+ const socket=io();
+ let room=null, mySeat=-1, nickname='';
+ const status=t=>{$('gateStatus').textContent=t||''};
+ function renderRoom(r){
+  room=r; mySeat=r.seats.findIndex(s=>s.playerId===socket.id);
+  $('gateEntry').classList.add('hidden');$('gateRoom').classList.remove('hidden');
+  $('gateCode').textContent=r.code;
+  $('gateSeats').innerHTML='';
+  r.seats.forEach((s,i)=>{
+   const d=document.createElement('button');d.className='seatpick '+(s.playerId===socket.id?'mine':'')+(!s.playerId&&!s.bot?' free':'');
+   d.innerHTML=`МЕСТО ${i+1}<small>${s.nickname?(s.bot?'БОТ · ':'')+s.nickname: 'СВОБОДНО'}</small>`;
+   d.disabled=!!s.playerId||!!s.bot||r.status!=='waiting';
+   d.onclick=()=>socket.emit('seat:select',{seat:i},res=>{if(res?.ok)renderRoom(res.room);else status(res?.error||'Не удалось выбрать место')});
+   $('gateSeats').appendChild(d);
+  });
+  $('gateStart').disabled=!r.seats.some(s=>s.playerId===socket.id&&s.host)||r.status!=='waiting';
+  $('gateStart').textContent=r.status==='ready'?'МЕСТА ЗАПОЛНЕНЫ':'ЗАПОЛНИТЬ БОТАМИ';
+  status(r.status==='ready'?'Комната готова: '+r.seats.filter(s=>!s.bot).length+' человек и '+r.seats.filter(s=>s.bot).length+' бота.':'Выбери свободное место. Создатель комнаты может заполнить остальные места ботами.');
+ }
+ function enter(action){
+  nickname=$('onlineNick').value.trim()||'Игрок';
+  const payload=action==='create'?{nickname}:{nickname,code:$('onlineCode').value.trim().toUpperCase()};
+  socket.emit(action==='create'?'room:create':'room:join',payload,res=>{
+   if(!res?.ok){status(res?.error||'Не удалось подключиться');return}
+   renderRoom(res.room);
+  });
+ }
+ $('onlineCreate').onclick=()=>enter('create');
+ $('onlineJoin').onclick=()=>enter('join');
+ $('gateCopy').onclick=()=>navigator.clipboard?.writeText(room?.code||'').then(()=>status('Код скопирован')).catch(()=>status('Код комнаты: '+room.code));
+ $('gateStart').onclick=()=>socket.emit('room:start',{},res=>{if(!res?.ok)status(res?.error||'Не удалось заполнить места');else renderRoom(res.room)});
+ $('gateLeave').onclick=()=>socket.emit('room:leave',()=>{room=null;$('gateRoom').classList.add('hidden');$('gateEntry').classList.remove('hidden');status('Ты вышел из комнаты')});
+ socket.on('room:update',r=>{if(room&&r.code===room.code)renderRoom(r)});
+ socket.on('connect',()=>status('Подключено к серверу. Создай комнату или войди по коду.'));
+ socket.on('disconnect',()=>status('Соединение потеряно. Переподключаемся…'));
+ socket.on('connect_error',()=>status('Не удалось подключиться к серверу.'));
+})();
+</script>
+
 </body></html>
