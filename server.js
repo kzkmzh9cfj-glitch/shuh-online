@@ -2,8 +2,9 @@ const express=require('express');
 const http=require('http');
 const {Server}=require('socket.io');
 const crypto=require('crypto');
+const gameRules=require('./game-rules');
 const app=express();const server=http.createServer(app);const io=new Server(server);
-app.use(express.static('public'));app.get('/health',(_q,r)=>r.json({ok:true,service:'shuh-online-v11'}));
+app.use(express.static('public'));app.get('/health',(_q,r)=>r.json({ok:true,service:'shuh-online-v11',engineRules:{loaded:true,deckCards:gameRules.makeDeck().length,dealModule:true,battleModule:true}}));
 const rooms=new Map();const MAX=4;
 function makeCode(){let s;do{s=Array.from({length:5},()=>'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[crypto.randomInt(32)]).join('')}while(rooms.has(s));return s;}
 function publicRoom(r){return {code:r.code,status:r.status,seats:r.seats.map(s=>({playerId:s.playerId||null,nickname:s.nickname||null,host:!!s.host,bot:!!s.bot}))};}
