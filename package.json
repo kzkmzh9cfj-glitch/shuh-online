@@ -2,8 +2,7 @@
   "name": "shuh-online",
   "version": "1.0.0",
   "private": true,
-  "description": "ШУХ Online multiplayer server",
-  "main": "server.js",
+  "description": "ШУХ Online rooms and lobby",
   "scripts": {
     "start": "node server.js"
   },

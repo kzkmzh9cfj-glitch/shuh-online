@@ -1035,6 +1035,34 @@ main{
   <input id="loserNicknameInput" type="text" maxlength="32" autocomplete="off" placeholder="Введи прозвище" aria-label="Прозвище проигравшего">
   <button type="submit">НАЧАТЬ ИГРУ</button>
  </form>
+
+</div>
+
+<div id="onlineLobby" class="start-screen hidden" style="z-index:9500">
+ <div class="start-card" style="max-width:620px">
+  <h2>ШУХ ONLINE</h2>
+  <p>Создай комнату или подключись к друзьям по коду.</p>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:18px 0">
+   <button id="createRoomBtn" type="button">СОЗДАТЬ КОМНАТУ</button>
+   <div style="display:flex;gap:6px;flex-direction:column">
+    <input id="joinRoomCode" maxlength="5" placeholder="КОД КОМНАТЫ" aria-label="Код комнаты" style="margin:0;text-transform:uppercase">
+    <button id="joinRoomBtn" type="button">ВОЙТИ В КОМНАТУ</button>
+   </div>
+  </div>
+  <div id="roomPanel" style="display:none;text-align:left;border:1px solid #d8b66d66;border-radius:12px;padding:14px;background:#08141b">
+   <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
+    <strong style="color:#f0d49a">КОМНАТА</strong>
+    <button id="copyRoomCodeBtn" type="button" style="padding:8px 12px">КОПИРОВАТЬ КОД</button>
+   </div>
+   <div id="roomCodeLabel" style="font-size:30px;letter-spacing:.18em;text-align:center;color:#f0d49a;margin:12px 0">-----</div>
+   <div id="roomPlayers" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px"></div>
+   <p id="roomStatus" style="margin:12px 0 0;text-align:center">Выбери место за столом.</p>
+   <button id="startOnlineGameBtn" type="button" style="width:100%;margin-top:12px">НАЧАТЬ ИГРУ С БОТАМИ</button>
+   <button id="leaveRoomBtn" type="button" style="width:100%;margin-top:8px">ПОКИНУТЬ КОМНАТУ</button>
+  </div>
+  <p id="lobbyMessage" role="status" style="margin:14px 0 0;min-height:22px;color:#f0d49a"></p>
+  <p style="font-size:12px;margin-top:12px">Сейчас доступны комнаты и подключение игроков. Синхронизацию самой карточной партии подключим следующим этапом.</p>
+ </div>
 </div>
 
 <div class="app">
@@ -1066,6 +1094,7 @@ main{
  <div class="log" id="log" aria-live="polite"></div>
 </main></div>
 <div class="modal" id="modal"><div class="modalbox"><h2 id="modalTitle">Событие</h2><p id="modalText"></p><div id="penaltyChoiceList" class="penalty-choice-grid" style="display:none"></div><button id="modalOk">Продолжить</button></div></div>
+<script src="/socket.io/socket.io.js"></script>
 <script>
 const suits=['♠','♣','♦','♥'], ranks=[6,7,8,9,10,11,12,13,14], names={11:'J',12:'Q',13:'K',14:'A'};
 const suitName={'♠':'пики','♣':'трефы','♦':'бубны','♥':'черви'};
@@ -2198,17 +2227,107 @@ function showGameRules(mandatory=false, onConfirm=null){
 
 $('newGame').onclick=newGame;
 $('showRules').onclick=showGameRules;
+let onlineSocket=null;
+let onlineRoom=null;
+let onlineNickname='Игрок';
+
+function setLobbyMessage(message,isError=false){
+ const el=$('lobbyMessage');
+ if(el){el.textContent=message;el.style.color=isError?'#ff9b9b':'#f0d49a'}
+}
+function renderOnlineRoom(room){
+ onlineRoom=room;
+ $('roomPanel').style.display='block';
+ $('roomCodeLabel').textContent=room.code;
+ $('roomPlayers').innerHTML='';
+ const me=room.seats.find(s=>s.playerId===onlineSocket?.id);
+ room.seats.forEach((seat,index)=>{
+  const button=document.createElement('button');
+  button.type='button';
+  button.style.cssText='min-height:74px;padding:10px;border:1px solid '+(seat.playerId===onlineSocket?.id?'#d8b66d':'#ffffff33')+';border-radius:9px;background:'+(seat.playerId===onlineSocket?.id?'#284737':'#ffffff0b')+';color:#f5f0e5;text-align:left';
+  const label=document.createElement('div');
+  label.style.cssText='font-size:11px;color:#d8b66d;margin-bottom:6px';
+  label.textContent='МЕСТО '+(index+1)+(seat.bot?' · БОТ':'');
+  const name=document.createElement('div');
+  name.style.cssText='font-weight:700';
+  name.textContent=seat.nickname || 'Свободно';
+  button.append(label,name);
+  button.disabled=room.status!=='waiting'||seat.bot;
+  if(seat.playerId===onlineSocket?.id)button.style.outline='2px solid #d8b66d';
+  button.onclick=()=>{
+   if(onlineSocket?.connected)onlineSocket.emit('seat:select',{seat:index},result=>{
+    if(!result?.ok)setLobbyMessage(result?.error||'Не удалось занять место.',true);
+    else {renderOnlineRoom(result.room);setLobbyMessage('Ты занял место '+(index+1)+'.');}
+   });
+  };
+  $('roomPlayers').appendChild(button);
+ });
+ const humans=room.seats.filter(s=>s.playerId).length;
+ const bots=room.seats.filter(s=>s.bot).length;
+ $('roomStatus').textContent=room.status==='playing'
+  ? 'Партия подготовлена: '+humans+' человек и '+bots+' бота. Синхронизация ходов — следующий этап.'
+  : 'За столом: '+humans+' / 4. Свободные места можно занять.';
+ const isHost=room.seats.some(s=>s.playerId===onlineSocket?.id&&s.host);
+ $('startOnlineGameBtn').style.display=isHost&&room.status==='waiting'?'block':'none';
+ $('startOnlineGameBtn').disabled=!isHost;
+}
+function connectOnline(){
+ if(onlineSocket && onlineSocket.connected)return;
+ if(typeof io!=='function'){
+  setLobbyMessage('Не удалось загрузить Socket.IO. Обнови страницу.',true);return;
+ }
+ onlineSocket=io();
+ onlineSocket.on('connect',()=>setLobbyMessage('Подключено к серверу.'));
+ onlineSocket.on('connect_error',()=>setLobbyMessage('Нет связи с сервером. Обнови страницу через минуту.',true));
+ onlineSocket.on('room:update',renderOnlineRoom);
+ onlineSocket.on('disconnect',()=>setLobbyMessage('Связь потеряна. Перезагрузи страницу для подключения.',true));
+}
 $('startForm').addEventListener('submit',e=>{
  e.preventDefault();
- const value=$('loserNicknameInput').value.trim();
- loserNickname=value||'ЛОХ';
- // Сначала убираем стартовый экран, чтобы он физически
- // не перекрывал правила. Затем показываем обязательное окно.
+ onlineNickname=$('loserNicknameInput').value.trim()||'Игрок';
+ loserNickname=onlineNickname;
  $('startScreen').classList.add('hidden');
- const rulesModal=$('modal');
- rulesModal.style.zIndex='20000';
- showGameRules(true,()=>newGame());
+ $('onlineLobby').classList.remove('hidden');
+ connectOnline();
 });
+$('createRoomBtn').onclick=()=>{
+ if(!onlineSocket || !onlineSocket.connected){setLobbyMessage('Подключаемся к серверу…',true);connectOnline();return;}
+ onlineSocket.emit('room:create',{nickname:onlineNickname},result=>{
+  if(!result||!result.ok)return setLobbyMessage(result?.error||'Не удалось создать комнату.',true);
+  renderOnlineRoom(result.room);setLobbyMessage('Комната создана. Отправь друзьям код.');
+ });
+};
+$('joinRoomBtn').onclick=()=>{
+ const code=$('joinRoomCode').value.trim().toUpperCase();
+ if(code.length!==5)return setLobbyMessage('Введи пятизначный код комнаты.',true);
+ if(!onlineSocket || !onlineSocket.connected){setLobbyMessage('Подключаемся к серверу…',true);connectOnline();return;}
+ onlineSocket.emit('room:join',{code,nickname:onlineNickname},result=>{
+  if(!result||!result.ok)return setLobbyMessage(result?.error||'Не удалось войти.',true);
+  renderOnlineRoom(result.room);setLobbyMessage('Ты подключился к комнате.');
+ });
+};
+$('copyRoomCodeBtn').onclick=()=>{
+ if(!onlineRoom)return;
+ const text=onlineRoom.code;
+ if(navigator.clipboard?.writeText)navigator.clipboard.writeText(text).then(()=>setLobbyMessage('Код скопирован.')).catch(()=>setLobbyMessage('Код комнаты: '+text));
+ else setLobbyMessage('Код комнаты: '+text);
+};
+$('leaveRoomBtn').onclick=()=>{
+ if(onlineSocket)onlineSocket.emit('room:leave');
+ onlineRoom=null;$('roomPanel').style.display='none';setLobbyMessage('Ты вышел из комнаты.');
+};
+$('startOnlineGameBtn').onclick=()=>{
+ if(!onlineSocket?.connected)return setLobbyMessage('Нет соединения с сервером.',true);
+ onlineSocket.emit('room:start',{},result=>{
+  if(!result?.ok)return setLobbyMessage(result?.error||'Не удалось подготовить партию.',true);
+  renderOnlineRoom(result.room);
+  setLobbyMessage('Четыре места заняты. Следующий этап — запуск синхронной карточной партии.');
+ });
+};
+$('loserNicknameInput').addEventListener('keydown',e=>{
+ if(e.key==='Enter')$('startForm').requestSubmit();
+});
+$('loserNicknameInput').focus();
 $('loserNicknameInput').addEventListener('keydown',e=>{
  if(e.key==='Enter')$('startForm').requestSubmit();
 });
