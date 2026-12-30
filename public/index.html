@@ -1064,6 +1064,19 @@ main{
   <p style="font-size:12px;margin-top:12px">Сейчас доступны комнаты и подключение игроков. Синхронизацию самой карточной партии подключим следующим этапом.</p>
  </div>
 </div>
+<div id="onlineGame" class="start-screen hidden" style="z-index:9400;overflow:auto;align-items:flex-start;padding:20px">
+ <div class="start-card" style="max-width:980px;width:100%;text-align:left">
+  <h2 style="text-align:center">ШУХ ONLINE · РАЗДАЧА</h2>
+  <p id="onlineTurnText" style="text-align:center;color:#f0d49a">Ожидание состояния игры…</p>
+  <div id="onlineSeats" style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:18px 0"></div>
+  <div style="display:flex;justify-content:center;gap:10px;flex-wrap:wrap;margin:16px 0">
+   <button id="onlineDrawBtn" type="button">ОТКРЫТЬ КАРТУ</button>
+   <button id="onlinePassBtn" type="button" class="ghost">ПЕРЕДАТЬ ВЕРХНЮЮ КАРТУ</button>
+  </div>
+  <p id="onlineActionHint" style="text-align:center">Ход выполняется сервером. Верхние карты стопок видны всем.</p>
+  <div id="onlineGameLog" style="max-height:230px;overflow:auto;background:#08141b;border:1px solid #d8b66d55;border-radius:10px;padding:12px;font:13px/1.6 Arial"></div>
+ </div>
+</div>
 
 <div class="app">
 <header>
@@ -2265,7 +2278,7 @@ function renderOnlineRoom(room){
  const humans=room.seats.filter(s=>s.playerId).length;
  const bots=room.seats.filter(s=>s.bot).length;
  $('roomStatus').textContent=room.status==='playing'
-  ? 'Партия подготовлена: '+humans+' человек и '+bots+' бота. Синхронизация ходов — следующий этап.'
+  ? 'Партия запущена: '+humans+' человек и '+bots+' бота. Идёт раздача.'
   : 'За столом: '+humans+' / 4. Свободные места можно занять.';
  const isHost=room.seats.some(s=>s.playerId===onlineSocket?.id&&s.host);
  $('startOnlineGameBtn').style.display=isHost&&room.status==='waiting'?'block':'none';
@@ -2280,6 +2293,7 @@ function connectOnline(){
  onlineSocket.on('connect',()=>setLobbyMessage('Подключено к серверу.'));
  onlineSocket.on('connect_error',()=>setLobbyMessage('Нет связи с сервером. Обнови страницу через минуту.',true));
  onlineSocket.on('room:update',renderOnlineRoom);
+ onlineSocket.on('game:state',renderOnlineGame);
  onlineSocket.on('disconnect',()=>setLobbyMessage('Связь потеряна. Перезагрузи страницу для подключения.',true));
 }
 $('startForm').addEventListener('submit',e=>{
@@ -2321,7 +2335,9 @@ $('startOnlineGameBtn').onclick=()=>{
  onlineSocket.emit('room:start',{},result=>{
   if(!result?.ok)return setLobbyMessage(result?.error||'Не удалось подготовить партию.',true);
   renderOnlineRoom(result.room);
-  setLobbyMessage('Четыре места заняты. Следующий этап — запуск синхронной карточной партии.');
+  $('onlineLobby').classList.add('hidden');
+  $('onlineGame').classList.remove('hidden');
+  setLobbyMessage('Раздача запущена.');
  });
 };
 $('loserNicknameInput').addEventListener('keydown',e=>{
@@ -2333,5 +2349,33 @@ $('loserNicknameInput').addEventListener('keydown',e=>{
 });
 $('loserNicknameInput').focus();
 
+
+let onlineGameState=null;
+function renderOnlineGame(st){
+ onlineGameState=st;
+ $('onlineGame').classList.remove('hidden');
+ const me=st.seats[st.me];
+ const active=st.current===st.me&&st.phase==='deal';
+ $('onlineTurnText').textContent=st.phase==='battle'?'Раздача завершена. Следующий этап — синхронизация боя.':('Ходит: '+(st.seats[st.current]?.nickname||'—')+' · В колоде '+st.deckCount+' карт'+(active?' · ТВОЙ ХОД':''));
+ $('onlineSeats').innerHTML='';
+ st.seats.forEach((seat,i)=>{
+  const box=document.createElement('div');box.style.cssText='padding:12px 8px;min-height:145px;text-align:center;border:1px solid '+(i===st.current?'#e8ca7c':'#ffffff2b')+';border-radius:12px;background:'+(i===st.current?'#254238':'#0a1820');
+  const name=document.createElement('b');name.textContent=seat.nickname+(seat.bot?' · БОТ':'');name.style.cssText='display:block;color:#f0d49a;font:700 13px Arial;margin-bottom:8px';box.appendChild(name);
+  const card=document.createElement('div');card.style.cssText='height:66px;display:grid;place-items:center;margin:0 auto 8px;max-width:76px;border-radius:7px;background:'+(seat.top?'#fffdf7':'#142a34')+';color:'+(seat.top&&(/[♥♦]/.test(seat.top.s))?'#bd2636':'#18232a')+';font:bold 20px Georgia;border:1px solid #d8bd7d';card.textContent=seat.top?(seat.top.type==='certificate'?'✦':({11:'J',12:'Q',13:'K',14:'A'}[seat.top.r]||seat.top.r)+seat.top.s):'—';box.appendChild(card);
+  const info=document.createElement('small');info.style.cssText='color:#c9c1ae;font:11px/1.5 Arial';info.textContent='Карт в стопке: '+seat.pileCount+' · Сертификаты: '+seat.certificates+' · Дубки: '+seat.ducks;box.appendChild(info);
+  if(i===st.me){const you=document.createElement('div');you.textContent='ТВОЁ МЕСТО';you.style.cssText='margin-top:7px;color:#e8ca7c;font:10px Arial';box.appendChild(you)}
+  $('onlineSeats').appendChild(box);
+ });
+ const ownTop=me?.top;let recipient=-1;
+ if(ownTop&&ownTop.type!=='certificate'){for(let step=1;step<=3;step++){const j=(st.me+step)%4,t=st.seats[j].top;if(t&&t.type!=='certificate'&&t.r===(ownTop.r===14?6:ownTop.r+1)){recipient=j;break}}}
+ $('onlineDrawBtn').disabled=!active||st.deckCount===0||recipient!==-1;
+ $('onlinePassBtn').disabled=!active||recipient===-1;
+ $('onlinePassBtn').textContent=recipient===-1?'ПЕРЕДАТЬ ВЕРХНЮЮ КАРТУ':'ПЕРЕДАТЬ '+(ownTop?.type==='certificate'?'СЕРТИФИКАТ':ownTop?(({11:'J',12:'Q',13:'K',14:'A'}[ownTop.r]||ownTop.r)+ownTop.s):'КАРТУ')+' ИГРОКУ '+(st.seats[recipient]?.nickname||'');
+ $('onlineActionHint').textContent=active?(recipient!==-1?'По правилу +1 сначала нужно передать верхнюю карту в стопку '+st.seats[recipient].nickname+'.':'Нажми «Открыть карту», чтобы продолжить раздачу.'):'Ожидай своего хода. Все действия обрабатываются сервером.';
+ $('onlineGameLog').innerHTML=st.log.map(x=>'<div style="border-bottom:1px solid #ffffff12;padding:3px 0"></div>').join('');
+ [...$('onlineGameLog').children].forEach((el,i)=>el.textContent=st.log[i]);
+}
+$('onlineDrawBtn').onclick=()=>onlineSocket?.emit('deal:draw',{},r=>{if(!r?.ok)$('onlineActionHint').textContent=r?.error||'Не удалось выполнить действие.'});
+$('onlinePassBtn').onclick=()=>{if(!onlineGameState)return;const s=onlineGameState,me=s.seats[s.me],c=me.top;if(!c||c.type==='certificate')return;let target=-1;for(let step=1;step<=3;step++){const j=(s.me+step)%4,t=s.seats[j].top;if(t&&t.type!=='certificate'&&t.r===(c.r===14?6:c.r+1)){target=j;break}}if(target>=0)onlineSocket?.emit('deal:pass',{to:target},r=>{if(!r?.ok)$('onlineActionHint').textContent=r?.error||'Не удалось передать карту.'});};
 </script>
 </body></html>
